@@ -9,9 +9,10 @@
 // 14). Any word in the window that misses starts a fill of four words
 // forward from it, across lines, each marked valid as it is written; a RETI
 // or exception target fills from its line's base. A fill, once on the bus,
-// always completes, also when the jump in decode redirects. A taken
-// conditional branch drops one that has not started; its line keeps the new
-// tag with no word valid. With the cache off, aligned words stream from the
+// always completes. A relative jump drops an unstarted fill
+// unless it already fetches the target word; its old tag is kept. A conditional
+// branch can drop one too, leaving the missed tag with no valid word.
+// With the cache off, aligned words stream from the
 // bus through necv810_fetch_stream.
 //
 //   redirect -> fpc -> cache read (addr at phi1, data at next CE) -> queue
@@ -61,7 +62,7 @@ module necv810_fetch (
 	input  wire        fill_stop_i,
 	// A data request is waiting: the stream starts no new word.
 	input  wire        data_wait_i,
-	// The data request waiting is a load reading ahead of a long op.
+	// A memory read takes the bus ahead of the next stream word.
 	input  wire        data_ahead_i,
 
 	// One bus request port; the parent arbitrates data first.
@@ -266,13 +267,15 @@ module necv810_fetch (
 		((redirect_i && rel_jump_q) || (id_valid_i && id_rel_jump_i));
 	wire        fill_req_w = fill_q && (!hold_i || pause_i) && !fill_hold_i && !fill_jump_wait_w &&
 		(!fill_active_q || (fill_done_w && !fill_last_w));
-	// A read-ahead miss fills too, even as the jump that passes it redirects.
+	// A relative jump keeps an unstarted request only at its target word.
 	// A taken conditional branch drops the fill if its first word has not
 	// started: a miss seen on the redirect clock, or a fill waiting for the
 	// load the branch waited for. The line still takes the new tag.
-	wire        fill_drop_w = redirect_i && bcond_load_wait_i && fill_q && (fill_n_q == 2'd0) &&
+	wire        fill_drop_w = redirect_i && (bcond_load_wait_i ||
+		(rel_jump_q && ({fill_line_q, fill_word_q} != redirect_pc_i[31:2]))) && fill_q && (fill_n_q == 2'd0) &&
 		!fill_active_q && !(fill_req_w && bus_accept_i);
-	wire        miss_drop_w = rd_miss_w && !fill_q && redirect_i && bcond_redirect_i;
+	wire        miss_drop_w = rd_miss_w && !fill_q && redirect_i && (bcond_redirect_i ||
+		(rel_jump_q && (rd_addr_q != redirect_pc_i[31:2])));
 	wire        fill_start_w = rd_miss_w && !fill_q && !fill_stop_i && !miss_drop_w;
 
 	// A dump or restore starts once a running fill or clear is done.
@@ -317,10 +320,10 @@ module necv810_fetch (
 		end else if (fill_done_w) begin
 			ic_data_we_v = 1'b1;
 			ic_tag_we_v = 1'b1;
-		end else if (fill_drop_w && !fill_same_w) begin
+		end else if (fill_drop_w && bcond_load_wait_i && !fill_same_w) begin
 			ic_tag_we_v = ce_i;
 			ic_tag_wd_v = {10'd0, fill_line_q[28:7]};
-		end else if (miss_drop_w && !fill_stop_i && (ic_tag_w[21:0] != rd_addr_q[29:8])) begin
+		end else if (miss_drop_w && bcond_redirect_i && !fill_stop_i && (ic_tag_w[21:0] != rd_addr_q[29:8])) begin
 			ic_tag_we_v = ce_i;
 			ic_tag_wa_v = rd_addr_q[7:1];
 			ic_tag_wd_v = {10'd0, rd_addr_q[29:8]};

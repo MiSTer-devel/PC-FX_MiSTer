@@ -95,7 +95,7 @@ end
 // Group 32 is only seen when a fine scroll moves the window into it; without
 // one its reads are skipped and the slot is free.
 wire  [2:0] fine = n == 2'd0 ? sx0[2:0] : n == 2'd1 ? sx[0][2:0] : n == 2'd2 ? sx[1][2:0] : sx[2][2:0];
-wire tp_ok = tp >= 10'sd0 && tp < (pp || fine != 3'd0 ? 10'sd264 : 10'sd256);
+wire tp_ok = tp >= 10'sd0 && tp < (ext || (!w.rot && fine != 3'd0) ? 10'sd264 : 10'sd256);
 
 // Scrolled position of a non-rotated dot, wrapped to the BG's space.
 wire [10:0] xs0 = {sx0[10:3], 3'd0} + {2'd0, tp[8:0]};

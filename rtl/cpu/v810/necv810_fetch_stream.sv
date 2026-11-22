@@ -52,7 +52,7 @@ module necv810_fetch_stream #(
 	// Room for one more word behind the one on the bus, as of the last clock:
 	// a word that completes starts the next only if that room was there.
 	reg        room_q;
-	// A load reading ahead took the bus as a word completed with room behind
+	// A memory read took the bus as a word completed with room behind
 	// it: the next word is asked for once the bus is free.
 	reg        lost_q;
 	// The word on the bus is that lost word. Unless decode came to wait for it,
@@ -106,12 +106,14 @@ module necv810_fetch_stream #(
 	wire        wait_this_w = active_q && (addr_q == need_word_w) &&
 		!(hit0_v && (!need_next_w || hit1_v));
 	wire        done_w = active_q && complete_i;
-	wire        bus_free_w = !active_q || (done_w && reask_q && !reask_need_q);
 	wire        in_time_w = (word_age_q <= REDIRECT_WINDOW) && !restart_q;
+	wire        bus_free_w = !active_q || (done_w && (in_time_w || (reask_q && !reask_need_q)));
 	wire        push_w = done_w && !waste_q && !redirect_i;
 	wire        start_ok_w = enable_i && (!active_q || done_w) && !data_wait_i;
-	// Past a RETI's word only the next one is fetched.
-	wire        seq_hold_w = reti_hold_q;
+	// Past a RETI's word only the next one is fetched, from when it is next in line.
+	wire        reti_next_w = ready_o && (iw_o[31:27] == 5'b01100) &&
+		(next_addr_w != want_word_w) && (next_addr_w != want_next_w);
+	wire        seq_hold_w = reti_hold_q || reti_next_w;
 	assign busy_o = active_q;
 	assign ready_o = enable_i && !redirect_i && hit0_v && (!need_next_w || hit1_v);
 	assign iw_o = {half0_w, long_w ? half1_w : 16'd0};

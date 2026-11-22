@@ -164,8 +164,14 @@ module necv810_bus_engine #(
 	// The request for the next cycle. A fetch waits only for a due store;
 	// other cycles wait for the buffer to drain, which keeps memory order.
 	wire        bus_owned_w = !hold_q && (!hldrq_s_q || lock_i);
-	// A waiting store can use the boundary that completes its predecessor.
-	wire        push_bypass_w = bus_owned_w && complete_w && posted_q && !wb0_q && push_i && push_wait_q && !fetch_wait_q;
+	// Full-width stores can replace all of OPW on its completion edge.
+	wire        full_word_handoff_w = !low_lanes_w && (size_q == SIZE_W) && (push_size_i == SIZE_W) &&
+		!io_q && !push_io_i;
+	// With a fetch waiting, the bus goes straight into another cycle and a store
+	// just entering MEM takes it; with nothing waiting it starts from staging.
+	wire        fetch_asks_w = launch_i && launch_fetch_i;
+	wire        push_bypass_w = bus_owned_w && complete_w && posted_q && !wb0_q && push_i &&
+		(((push_wait_q || full_word_handoff_w) && !fetch_wait_q) || (!push_wait_q && fetch_asks_w));
 	wire        launch_ready_w = bus_owned_w && !busy_w && !push_bypass_w &&
 		(launch_fetch_i ? !wb_due_w : (!wb0_q && !push_i));
 	wire        launch_accept_w = clk_en_i && launch_i && launch_ready_w;

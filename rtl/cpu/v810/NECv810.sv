@@ -137,7 +137,7 @@ module NECv810
 	reg        reti_tgt_q;       // EX holds RETI's return target, first clock
 	reg        reti_ph_q;        // RETI waiting on the drain: the clock between checks
 	reg        ex_redir_q;       // the taken transfer in EX has redirected fetch already
-	reg        redir_gap_q;      // the clock after such a transfer leaves EX: nothing issues
+	reg        redir_gap_q;      // NVC load-tail clock after an early transfer leaves EX
 	reg        tgt_pend_q;       // a taken transfer's target has not issued yet
 	reg        ex_tgt_q;         // EX holds a taken transfer's target
 	reg        mem_tgt_q;        // MEM holds a taken transfer's target
@@ -740,7 +740,7 @@ module NECv810
 	assign f_accept_w = eng_launch_accept_w && !data_req_w && !sb_req_w;
 	// The stream starts no word while EX holds a load, or a data request waits.
 	assign data_wait_w = data_req_w || (ex_v_q && ex_is_load_w && !rd_ex_q) || eng_store_due_w;
-	assign data_ahead_w = rd_req_w;
+	assign data_ahead_w = rd_req_w || (data_req_w && !seq_req_w && !data_io_w);
 	assign data_busy_w = (mem_v_q && mem_store_q) || eng_store_pending_w ||
 		(eng_active_w && !eng_active_fetch_w);
 
@@ -953,7 +953,7 @@ module NECv810
 	wire        load_ahead_w = (ex_v_q && ex_is_load_w) || (mem_v_q && mem_load_q);
 	wire        bus_idle_w = !wbuf_busy_w && !eng_active_w;
 	wire        reti_wait_w = (id_kind_w == MK_RETI) && (load_ahead_w || !bus_idle_w || reti_ph_q);
-	// After an early redirect the target issues when it would have after a late one.
+	// The NVC holds the early target through the load's tail clock.
 	wire        id_adv_w = id_go_w && !reti_wait_w;
 	wire        id_free_w = !id_v_q || id_adv_w;
 	// A load (not IN) reads ahead while EX holds, and keeps, a long op that
@@ -1561,7 +1561,7 @@ module NECv810
 			if (ex_v_q) ex_first_q <= 1'b0;
 			if (ex_v_q && ex_is_caxi_w && ex_first_q) ex_r30_q <= rf_a_w;
 			if (ex_adv_w || ex_kill_w) ex_v_q <= 1'b0;
-			redir_gap_q <= ex_adv_w && ex_redir_q && !ex_kill_w && !exc_take_w;
+			redir_gap_q <= VB_EXT && ex_adv_w && ex_redir_q && !ex_kill_w && !exc_take_w;
 			if ((ex_adv_w && ex_taken_w) || ex_early_w) tgt_pend_q <= 1'b1;
 			else if (id_adv_w || exc_take_w || wb_redirect_w) tgt_pend_q <= 1'b0;
 			halt_ph_q <= halted_w && !halt_ph_q;
