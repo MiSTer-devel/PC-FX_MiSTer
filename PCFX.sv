@@ -44,14 +44,13 @@ assign BUTTONS = 0;
 
 // Status bits; add new menu items here first.
 //   0 reset (R)           2 eject FX-BMP card (R)  3-4 port 1     5-6 port 2
-//   7-8 pad modes         9-10 savestate slot      11-12 save/restore (R)
+//   9-10 savestate slot   11-12 save/restore (R)
 //   13 savestates to SD   14-16 scandoubler fx     17 vertical crop
 //   18-21 crop offset     22-23 scale              25-26 stereo mix
 //   28 ADPCM compat off   29 ADPCM smoothing       30 new FX-BMP card (R)
-//   31-32 CD speed        33-38 capture window     39-44 capture phase
-//   45 capture edge       46 capture found         47-48 saturation
-//   50-51 overscan        121-122 aspect ratio
-//   free: 1, 24, 27, 49, 52-120, 123-127
+//   31-32 CD speed        47-48 saturation         50-51 overscan
+//   121-122 aspect ratio
+//   free: 1, 7-8, 24, 27, 33-46, 49, 52-120, 123-127
 `include "build_id.v"
 localparam CONF_STR = {
 	"PCFX;SS38000000:800000;",
@@ -82,8 +81,6 @@ localparam CONF_STR = {
 	"P3-;",
 	"P3O[4:3],Port 1,Pad,Mouse,Multitap,None;",
 	"P3O[6:5],Port 2,Pad,Mouse,None;",
-	"P3O[7],Pad MODE 1,A,B;",
-	"P3O[8],Pad MODE 2,A,B;",
 	"P2,Advanced Options;",
 	"P2-;",
 	"P2O[28],ADPCM Encoder Compat,On,Off;",
@@ -109,8 +106,13 @@ localparam CONF_STR = {
 	"Save to state 3,",
 	"Restore state 3,",
 	"Save to state 4,",
-	"Restore state 4;",
-	"J1,I,II,III,IV,V,VI,Select,Run,Save State;",
+	"Restore state 4,",
+	"P1 MODE 1: A,P1 MODE 1: B,P1 MODE 2: A,P1 MODE 2: B,",
+	"P2 MODE 1: A,P2 MODE 1: B,P2 MODE 2: A,P2 MODE 2: B,",
+	"P3 MODE 1: A,P3 MODE 1: B,P3 MODE 2: A,P3 MODE 2: B,",
+	"P4 MODE 1: A,P4 MODE 1: B,P4 MODE 2: A,P4 MODE 2: B,",
+	"P5 MODE 1: A,P5 MODE 1: B,P5 MODE 2: A,P5 MODE 2: B;",
+	"J1,I,II,III,IV,V,VI,Select,Run,Save State,Mode 1,Mode 2;",
 	"jn,A,B,Y,X,L,R,Select,Start;",
 	"v,1;",
 	"V,v",`BUILD_DATE
@@ -143,10 +145,10 @@ wire  [31:0] joy0, joy1, joy2, joy3, joy4;
 wire  [24:0] ps2_mouse;
 wire  [10:0] ps2_key;
 wire   [1:0] ss_slot;
-wire   [5:0] cal_width, cal_phase;
-wire         cal_rise, cal_ok, cal_done;
 wire         ss_status_set, ss_info_req;
 wire   [7:0] ss_info;
+reg          mode_info_req = 1'b0;
+reg    [7:0] mode_info     = 8'd0;
 
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 (
@@ -160,10 +162,10 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 	.buttons            (buttons),
 	.status             (status),
 	.status_menumask    ({14'd0, 1'b1, en216p}),
-	.status_in          ({status[127:47], cal_ok, cal_rise, cal_phase, cal_width, status[32:11], ss_slot, status[8:0]}),
-	.status_set         (ss_status_set | cal_done),
-	.info_req           (ss_info_req),
-	.info               (ss_info),
+	.status_in          ({status[127:11], ss_slot, status[8:0]}),
+	.status_set         (ss_status_set),
+	.info_req           (ss_info_req | mode_info_req),
+	.info               (mode_info_req ? mode_info : ss_info),
 
 	.joystick_0         (joy0),
 	.joystick_1         (joy1),
@@ -524,11 +526,11 @@ pcfx_memory pcfx_memory
 	.dps_phase_en   (dps_phase_en),
 	.dps_updn       (dps_updn),
 	.dps_phase_done (dps_phase_done),
-	.cal_width  (cal_width),
-	.cal_phase  (cal_phase),
-	.cal_rise   (cal_rise),
-	.cal_ok     (cal_ok),
-	.cal_done   (cal_done),
+	.cal_width  (),
+	.cal_phase  (),
+	.cal_rise   (),
+	.cal_ok     (),
+	.cal_done   (),
 	.SDRAM_CLK  (SDRAM_CLK),
 	.SDRAM_CKE  (SDRAM_CKE),
 	.SDRAM_A    (SDRAM_A),
@@ -546,14 +548,39 @@ pcfx_memory pcfx_memory
 wire k0_latch_n, k0_clk, k0_rw, k0_data_o, k0_data_oe, k0_data_i;
 wire k1_latch_n, k1_clk, k1_rw, k1_data_o, k1_data_oe, k1_data_i;
 
+// Each player's MODE 1 / MODE 2 pad switches, flipped by the mapped buttons
+// and announced on screen (info 18 is "P1 MODE 1: A", then four per player).
+// Like the real switches they keep their place through resets and savestates.
+reg  [4:0] pad_mode1  = 5'd0;
+reg  [4:0] pad_mode2  = 5'd0;
+reg  [9:0] mode_btn_q = 10'd0;
+wire [9:0] mode_btn   = {joy4[14:13], joy3[14:13], joy2[14:13], joy1[14:13], joy0[14:13]};
+
+always @(posedge clk_sys) begin
+	mode_btn_q    <= mode_btn;
+	mode_info_req <= 1'b0;
+	for (int p = 0; p < 5; p = p + 1) begin
+		if (mode_btn[2*p] && !mode_btn_q[2*p]) begin
+			pad_mode1[p]  <= !pad_mode1[p];
+			mode_info     <= 8'(18 + 4*p + !pad_mode1[p]);
+			mode_info_req <= 1'b1;
+		end
+		if (mode_btn[2*p+1] && !mode_btn_q[2*p+1]) begin
+			pad_mode2[p]  <= !pad_mode2[p];
+			mode_info     <= 8'(20 + 4*p + !pad_mode2[p]);
+			mode_info_req <= 1'b1;
+		end
+	end
+end
+
 kport_devices #(.SAVESTATE(1'b1)) kport_devices
 (
 	.clk        (clk_sys),
 	.reset      (~pll_locked),
 	.port0_dev  (status[4:3]),
 	.port1_dev  (status[6:5]),
-	.mode1      (status[7]),
-	.mode2      (status[8]),
+	.mode1      (pad_mode1),
+	.mode2      (pad_mode2),
 	.joy0       (joy0[11:0]),
 	.joy1       (joy1[11:0]),
 	.joy2       (joy2[11:0]),

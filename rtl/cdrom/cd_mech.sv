@@ -885,11 +885,12 @@ always_ff @(posedge clk) begin
 						st.mode <= D_GOTO;
 						st.head <= lba - 19'd1;
 					end else begin
+						// status comes once the head is there and the music starts
 						st.mode     <= near ? D_GOTO : D_SEEK;
 						st.timer    <= seek_t;
-						st.wait_arr <= op == MO_SEARCH;
-						st.obusy    <= op == MO_SEARCH;
-						st.done     <= op == MO_PLAY;
+						st.wait_arr <= 1'b1;
+						st.obusy    <= 1'b1;
+						st.done     <= 1'b0;
 					end
 				end
 			end

@@ -21,8 +21,8 @@ module kport_devices
 
 	input  logic  [1:0] port0_dev,      // 0 pad, 1 mouse, 2 tap, 3 none
 	input  logic  [1:0] port1_dev,      // 0 pad, 1 mouse, 2-3 none
-	input  logic        mode1,
-	input  logic        mode2,
+	input  logic  [4:0] mode1,          // MODE switches, one bit per joystick
+	input  logic  [4:0] mode2,
 
 	input  logic [11:0] joy0,
 	input  logic [11:0] joy1,
@@ -89,6 +89,9 @@ assign joy[2] = joy2;
 assign joy[3] = joy3;
 assign joy[4] = tap_on ? joy4 : joy1;
 
+wire [4:0] pad_mode1 = {tap_on ? mode1[4] : mode1[1], mode1[3:0]};
+wire [4:0] pad_mode2 = {tap_on ? mode2[4] : mode2[1], mode2[3:0]};
+
 genvar i;
 generate
 for (i = 0; i < 5; i = i + 1) begin : g_pad
@@ -101,8 +104,8 @@ for (i = 0; i < 5; i = i + 1) begin : g_pad
 		.data_o   (pad_o[i]),
 		.data_oe  (pad_oe[i]),
 		.buttons  (pad_buttons(joy[i])),
-		.mode1    (mode1),
-		.mode2    (mode2),
+		.mode1    (pad_mode1[i]),
+		.mode2    (pad_mode2[i]),
 		.ss_shift (ss_shift),
 		.ss_si    (ss_c[i]),
 		.ss_so    (ss_c[i+1])
