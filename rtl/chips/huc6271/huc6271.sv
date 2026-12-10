@@ -100,17 +100,20 @@ huc6271_cpu_if #(.SAVESTATE(SAVESTATE)) cpu_if (
 
 logic       rx_v, hdr, push, empty, pop;
 logic [7:0] rx_d, kind, push_d, fq;
-logic       judge, init;
+logic       judge, init, cut, flush;
 
 assign init = judge || !r.run;
+// A header inside strip data drops the strip being decoded.
+assign flush = init || cut;
 
-// The header search takes a byte a dot, so while hunting the chip asks
-// for KING's word only every other dot; strip data comes at bus speed.
+// Words are taken at bus speed while hunting too. A search that gives up
+// keeps taking and dropping them until the next transfer, so a transfer
+// over KRAM with no strip holds its bank for the whole window.
 huc6271_kr_rx kr_rx (
 	.clk, .reset, .ce,
-	.flush (init),
+	.flush (flush),
 	.kr_d, .kr_wr_n, .rx_v, .rx_d,
-	.want (r.run && ps != P_DONE && ps != P_BAD && (ps == P_DATA || st.kx[0])),
+	.want (r.run && ps != P_DONE),
 	.reqr_n,
 	.push, .push_d, .empty, .pop,
 	.q (fq)
@@ -120,7 +123,7 @@ huc6271_parser #(.SAVESTATE(SAVESTATE)) parser (
 	.clk, .reset, .ce, .init,
 	.run (r.run), .stream_start,
 	.rx_v, .rx_d,
-	.hdr, .kind, .push, .push_d, .ps,
+	.hdr, .cut, .kind, .push, .push_d, .ps,
 	.ss_shift,
 	.ss_si (ss_2),
 	.ss_so
@@ -148,7 +151,7 @@ logic  [8:0] run_len;
 logic  [1:0] cb_full;
 
 huc6271_vlc vlc (
-	.clk, .reset, .ce, .init,
+	.clk, .reset, .ce, .init (flush),
 	.start (hdr),
 	.kind,
 	.empty, .pop,
@@ -174,7 +177,7 @@ wire         ss_q = ss_mem_sel && ss_mem_addr[14];
 
 huc6271_dequant dequant (
 	.clk,
-	.reset (reset || init),
+	.reset (reset || flush),
 	.ce,
 	.qcx (st.qcx),
 	.qw_v, .qw_a, .qw_d,
@@ -198,7 +201,7 @@ logic [2:0] px_blk, px_y, px_x;
 logic [7:0] px_val;
 
 huc6271_idct idct (
-	.clk, .reset, .ce, .init,
+	.clk, .reset, .ce, .init (flush),
 	.dq_v, .dq_buf, .dq_idx, .dq_val, .dq_start, .dq_end, .dq_mb, .dq_blk,
 	.full (cb_full),
 	.px_v, .px_mb, .px_blk, .px_y, .px_x, .px_val,
@@ -211,7 +214,7 @@ logic  [7:0] wr_d;
 
 huc6271_mb_asm mb_asm (
 	.clk,
-	.reset (reset || init),
+	.reset (reset || flush),
 	.ce,
 	.start (hdr),
 	.fts (st.w_fts && st.w_dct),

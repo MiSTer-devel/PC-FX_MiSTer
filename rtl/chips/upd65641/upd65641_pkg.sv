@@ -30,18 +30,22 @@ package upd65641_pkg;
 		logic  [1:0] op;
 		logic  [3:0] step;
 		logic        pend;      // RAM cycle waiting for the refresh to end
-		logic  [8:0] ref_cnt;
-		logic        ref_req;
+		logic        hs_q;      // -HSYNC last clock
+		logic  [2:0] ref_left;  // CBR cycles still to run this line
+		logic        ref_on;    // a refresh burst holds the bus
 	} mmc_state_t;
 
 	// I/O bus engine: the write buffer and its bus cycle.
 	typedef struct packed {
 		logic        busy;
 		logic  [2:0] step;
+		logic  [1:0] xw;        // I/O wait clocks left in step 4
 		logic        write;
 		logic  [2:0] chip;
 		logic  [5:1] ioa;
 		logic [15:0] data;
+		logic        ob_v;      // the last CPU write still charges D15:0
+		logic [15:0] ob_d;
 	} iob_state_t;
 
 	typedef struct packed {
@@ -76,6 +80,7 @@ package upd65641_pkg;
 		logic  [3:0] ar7a;
 		logic  [3:0] ar7b;
 		logic  [1:0] bkup;
+		logic  [1:0] iowait;
 	} ioc_state_t;
 
 	localparam int MMC_BITS = $bits(mmc_state_t);

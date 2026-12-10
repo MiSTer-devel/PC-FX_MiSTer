@@ -44,7 +44,6 @@ import huc6272_pkg::*;
 irq_state_t st;
 
 wire rd_reg  = acc.rd && !acc.ar;
-wire wr_reg  = acc.wr && !acc.ar;
 wire rd_stat = acc.rd && acc.ar;
 wire luster  = raster_ev && rint && raster == mon;
 
@@ -57,8 +56,7 @@ always_ff @(posedge clk) begin
 		if (set_scsibk)                            st.scsibk <= 1'b1;
 		else if (rd_reg && acc.r == 7'h07)         st.scsibk <= 1'b0;
 		if (set_scdma)                             st.scdma <= 1'b1;
-		else if ((rd_reg || wr_reg) && acc.r == 7'h0B && !acc.hi)
-		                                           st.scdma <= 1'b0;
+		else if (rd_reg && acc.r == 7'h0B && !acc.hi)  st.scdma <= 1'b0;
 		if (set_sbcode)                            st.sbcode <= 1'b1;
 		else if ((rd_reg && acc.r == 7'h08 && !acc.hi) || (rd_stat && acc.hi))
 		                                           st.sbcode <= 1'b0;

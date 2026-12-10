@@ -4,7 +4,9 @@
 // target command (phase to match), bus status, input data.
 //
 // Transfers, in DMA mode, started by writing reg 07 (receive) or reg 05
-// (send). A byte moves when REQ is up and the bus phase matches reg 03:
+// (send). Once a DMA has ended, reg 07 starts nothing until DMA mode has
+// been left (reg 02 DMA = 0) and set again. A byte moves when REQ is up and
+// the bus phase matches reg 03:
 //
 //   receive, reg 0B EN = 1   bytes packed low then high into KRAM words at
 //                            the reg 09 address (SCP page), one slot each,
@@ -198,6 +200,7 @@ always_ff @(posedge clk) begin
 			st.last     <= 1'b0;
 			st.rx       <= 1'b0;
 			st.dmacr[0] <= 1'b0;
+			st.spent    <= 1'b1;
 		end
 
 		// ---- registers
@@ -213,6 +216,8 @@ always_ff @(posedge clk) begin
 							st.icmd  <= 5'b10000;
 							st.odata <= 8'd0;
 							st.mode  <= 2'd0;
+							st.spent <= 1'b0;
+							st.last  <= 1'b0;
 							st.tcmd  <= 3'd0;
 							st.din   <= 8'd0;
 							st.rx    <= 1'b0;
@@ -233,10 +238,11 @@ always_ff @(posedge clk) begin
 							st.hs  <= 2'd0;
 						end
 						if (!acc.d[1]) begin
-							st.rx   <= 1'b0;
-							st.tx   <= 1'b0;
-							st.drq  <= 1'b0;
-							st.lo_v <= 1'b0;
+							st.rx    <= 1'b0;
+							st.tx    <= 1'b0;
+							st.drq   <= 1'b0;
+							st.lo_v  <= 1'b0;
+							st.spent <= 1'b0;
 						end
 					end
 				7'h03: if (!in_rst && !acc.hi) st.tcmd <= acc.d[2:0];
@@ -254,7 +260,7 @@ always_ff @(posedge clk) begin
 						end
 					end
 				7'h07:
-					if (!in_rst && st.mode[1]) begin
+					if (!in_rst && st.mode[1] && !st.spent && !st.last) begin
 						st.rx   <= 1'b1;
 						st.tx   <= 1'b0;
 						st.drq  <= 1'b0;
@@ -264,11 +270,8 @@ always_ff @(posedge clk) begin
 				7'h08: if (!acc.hi) st.subc <= acc.d[1:0];
 				7'h09: if (acc.hi) st.dma_a[17:16] <= acc.d[1:0]; else st.dma_a[15:0] <= acc.d;
 				7'h0A: if (acc.hi) st.dma_n[17:16] <= acc.d[1:0]; else st.dma_n[15:0] <= {acc.d[15:1], 1'b0};
-				7'h0B:
-					if (!acc.hi) begin
-						st.dmacr <= acc.d[2:0];
-						st.dend  <= 1'b0;
-					end
+				// END stays set until reg 0B is read.
+				7'h0B: if (!acc.hi) st.dmacr <= acc.d[2:0];
 				default: ;
 			endcase
 		end

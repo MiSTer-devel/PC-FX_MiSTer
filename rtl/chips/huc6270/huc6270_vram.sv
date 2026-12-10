@@ -1,7 +1,7 @@
 // HuC6270 VRAM port: CPU reads and writes through MARR/MAWR, VRAM-VRAM and
 // VRAM-SATB block transfers, and the MA/MD/MRD/MWR pins.
 //
-// A CPU access waits two odd dots, then takes the next CPU slot. The pins
+// A CPU write takes the next CPU slot; a read waits two odd dots first. The pins
 // hold one slot's address for the whole dot; read data is taken at the DCK
 // that ends it, and a write strobes MWR for the dot.
 
@@ -123,18 +123,15 @@ always_ff @(posedge clk) begin
 		end
 
 		if (ce_dck) begin
-			if (dot0) begin
-				if (st.wr_pend) begin
-					st.wr_pend  <= 1'b0;
-					st.wr_pend2 <= 1'b1;
-				end else if (st.wr_pend2) begin
-					st.wr_pend2 <= 1'b0;
-					st.cpu_addr <= st.mawr;
-					st.cpu_data <= st.vwr;
-					st.mawr     <= st.mawr + step;
-					st.wr_exec  <= 1'b1;
-				end
+			if (st.wr_pend) begin
+				st.wr_pend  <= 1'b0;
+				st.cpu_addr <= st.mawr;
+				st.cpu_data <= st.vwr;
+				st.mawr     <= st.mawr + step;
+				st.wr_exec  <= 1'b1;
+			end
 
+			if (dot0) begin
 				if (st.rd_pend) begin
 					st.rd_pend  <= 1'b0;
 					st.rd_pend2 <= 1'b1;

@@ -249,8 +249,9 @@ module NECv810
 	// CHCW dump and restore words from the fetch unit share this port.
 	wire        f_xfer_busy_w, f_xfer_bus_w, f_xfer_req_w, f_xfer_write_w;
 	wire [31:0] f_xfer_addr_w, f_xfer_wdata_w;
-	wire        sb_req_w = ((sb_q == SB_HALT) || (sb_q == SB_FATAL) || f_xfer_req_w) &&
-		!eng_active_w && !eng_store_pending_w;
+	// A CHCW word may launch on the clock the previous one completes.
+	wire        sb_req_w = (((sb_q == SB_HALT) || (sb_q == SB_FATAL)) && !eng_active_w ||
+		f_xfer_req_w) && !eng_store_pending_w;
 
 	// ---------------------------------------------------------------
 	// Fetch unit.

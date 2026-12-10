@@ -25,9 +25,10 @@ module king_bg #(
 	input  logic  [8:0] nkx,
 	input  logic  [8:0] raster,
 	input  logic        disp_line,
-	input  logic        hs_ev,
 
 	input  huc6272_pkg::acc_t acc,
+	input  logic  [6:0] ar,
+	output logic [15:0] rdata,
 	input  logic        page,        // BGP
 
 	output huc6272_pkg::kreq_t req_a,
@@ -48,7 +49,7 @@ import huc6272_pkg::*;
 
 bg_state_t st;
 hregs_t    h;           // registers in effect for this line
-logic      ss_mid, hs_ev2;
+logic      ss_mid, lt_ev2;
 
 wire wr_reg = ce_osc && acc.wr && !acc.ar && !acc.hi;
 
@@ -97,17 +98,20 @@ end
 
 assign ss_mid = SAVESTATE ? st[BG_BITS-1] : ss_si;
 
-// The line copy and line Y are rebuilt at every -HSYNC, so they stay out
-// of the savestate chain (capture is on a vertical-blank line).
+// The line copy and line Y are rebuilt every line, 18 dots after -HSYNC,
+// so they stay out of the savestate chain (capture is on a vertical-blank
+// line).
 logic [3:0][10:0] yl;
 wire  [8:0] ry = raster - RASTER_FIRST;   // -22..240
+logic       lt_ev;
 
 always_ff @(posedge clk) begin
 	if (ce_osc) begin
-		hs_ev2 <= hs_ev;
-		if (hs_ev)
+		lt_ev  <= ce_dck && nkx == KX_LATCH;
+		lt_ev2 <= lt_ev;
+		if (lt_ev)
 			h <= st.h;
-		if (hs_ev2) begin
+		if (lt_ev2) begin
 			yl[0] <= {{2{ry[8]}}, ry} + h.sy0;
 			yl[1] <= {1'b0, {ry[8], ry} + h.sy[0]};
 			yl[2] <= {1'b0, {ry[8], ry} + h.sy[1]};
@@ -149,7 +153,7 @@ logic [15:0] ax, ay, bx, by;
 
 king_bg_affine affine (
 	.clk, .ce_osc, .ce_dck,
-	.start (hs_ev2),
+	.start (lt_ev2),
 	.kx, .raster,
 	.sx0 (h.sx0), .sy0 (h.sy0),
 	.a (h.aa), .b (h.ab), .c (h.ac), .d (h.ad),
@@ -227,5 +231,8 @@ king_bg_linepipe pipe (
 	.fine ({h.sx[2][2:0], h.sx[1][2:0], h.sx[0][2:0], h.rsw ? 3'd0 : h.sx0[2:0]}),
 	.pix
 );
+
+// Reads of 10-3F, either half, return the BG mode register.
+assign rdata = (ar >= 7'h10 && ar <= 7'h3F) ? st.mode : 16'd0;
 
 endmodule

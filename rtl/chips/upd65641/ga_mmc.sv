@@ -9,9 +9,15 @@
 //
 // CAS changes only on CE edges, so each CAS pulse spans a CE edge; RAS keeps
 // 3-clock precharge (tRP 60 ns) and 4-clock CBR (tRAS 70 ns).
-//   refresh    every REFRESH_SCK clocks, at the first free CE edge j: RAS
-//              high at j, all CAS low at j+2, RAS low at j+3, both high at
-//              j+7. Closes the page; a RAM cycle meanwhile waits, then misses.
+//   refresh    REF_ROWS CBR cycles back to back once a line, from the first
+//              CE edge after -HSYNC falls with no CPU cycle under way. Each
+//              from a CE edge j: RAS high at j, all CAS low at j+2, RAS low
+//              at j+3, both high at j+7. Closes the page. Every CPU cycle
+//              that starts meanwhile waits for the burst (ref_hold), so a
+//              read is held about 20 clocks once a line.
+//
+// An open page stays open while the bus is idle, until a row miss or the
+// refresh.
 //
 // Row = A20:11, column = A10:2. 0x200000-0xFFFFFF keeps page timing but
 // drives no RAS or CAS.
@@ -19,8 +25,7 @@
 module ga_mmc
 	import upd65641_pkg::*;
 #(
-	parameter bit SAVESTATE   = 1'b1,
-	parameter int REFRESH_SCK = 335
+	parameter bit SAVESTATE = 1'b1
 )
 (
 	input  logic        clk,
@@ -33,6 +38,9 @@ module ga_mmc
 	input  logic        mrq_n,
 	input  logic        rw,
 	input  logic        bcyst_n,
+	input  logic        hsync_n,
+	input  logic        bus_quiet,   // no CPU cycle, or it ends at this edge
+	output logic        ref_hold,
 
 	output logic        ras_n,
 	output logic  [3:0] cas_n,
@@ -53,7 +61,9 @@ localparam logic [1:0] OP_HIT  = 2'd1;
 localparam logic [1:0] OP_MISS = 2'd2;
 localparam logic [1:0] OP_REF  = 2'd3;
 
-localparam logic [8:0] REF_LAST = 9'(REFRESH_SCK - 1);
+// Five rows give the console's hold of 21-22 clocks a line (fe_hwtest torn
+// reads), and are the fewest that refresh 1024 rows in 16 ms (four take 16.3).
+localparam logic [2:0] REF_ROWS = 3'd5;
 
 mmc_state_t st;
 
@@ -65,6 +75,7 @@ wire hit_last  = st.op == OP_HIT  && st.step == 4'd3;
 wire miss_last = st.op == OP_MISS && st.step == 4'd9;
 wire ref_last  = st.op == OP_REF  && st.step == 4'd7;
 wire free      = idle || hit_last || miss_last;
+wire ref_start = ce_sck && st.ref_left != 3'd0 && (st.ref_on ? idle : free && bus_quiet);
 wire ram_op    = (st.op == OP_HIT || st.op == OP_MISS) && st.page_pop;
 
 // The page-hit CAS falls in the first clock of T1.
@@ -77,27 +88,27 @@ always_ff @(posedge clk) begin
 	end else if (SAVESTATE && ss_shift) begin
 		st <= mmc_state_t'({st[MMC_BITS-2:0], ss_si});
 	end else if (ce_sys) begin
-		if (ce_sck) begin
-			if (st.ref_cnt == REF_LAST) begin
-				st.ref_cnt <= 9'd0;
-				st.ref_req <= 1'b1;
-			end else begin
-				st.ref_cnt <= st.ref_cnt + 9'd1;
-			end
-		end
+		st.hs_q <= hsync_n;
+		if (st.hs_q && !hsync_n)
+			st.ref_left <= REF_ROWS;
 
-		if (ce_sck && free && st.ref_req) begin
-			st.op      <= OP_REF;
-			st.step    <= 4'd1;
-			st.ras_n   <= 1'b1;
-			st.cas     <= 4'h0;
-			st.page_ok <= 1'b0;
-			st.ref_req <= 1'b0;
+		if (ref_start) begin
+			st.op       <= OP_REF;
+			st.step     <= 4'd1;
+			st.ras_n    <= 1'b1;
+			st.cas      <= 4'h0;
+			st.page_ok  <= 1'b0;
+			st.ref_on   <= 1'b1;
+			st.ref_left <= st.ref_left - 3'd1;
 		end else if (ref_last) begin
 			st.ras_n <= 1'b1;
 			st.cas   <= 4'h0;
 			st.op    <= OP_IDLE;
-			if (st.pend || ram_t1) begin
+			if (st.ref_left == 3'd0)
+				st.ref_on <= 1'b0;
+			else if (ram_t1)
+				st.pend <= 1'b1;
+			if (st.ref_left == 3'd0 && (st.pend || ram_t1)) begin
 				st.op       <= OP_MISS;
 				st.step     <= 4'd1;
 				st.pend     <= 1'b0;
@@ -107,7 +118,9 @@ always_ff @(posedge clk) begin
 			end
 		end else if (idle) begin
 			// T1 is first seen on the edge after the CPU's CE edge.
-			if (ram_t1 && !ce_sck) begin
+			if (ram_t1 && !ce_sck && st.ref_on) begin
+				st.pend <= 1'b1;
+			end else if (ram_t1 && !ce_sck) begin
 				st.step <= 4'd1;
 				if (hit) begin
 					st.op  <= OP_HIT;
@@ -162,7 +175,9 @@ assign we_n  = rw || !(cas_now || ram_op);
 assign oe_n  = !rw || !ram_op;
 
 // A sequence is under way: no freeze for a savestate until it ends.
-assign busy = st.op != OP_IDLE;
+assign busy = st.op != OP_IDLE || st.ref_on;
+
+assign ref_hold = st.ref_on || ref_start;
 
 // Read on a CE edge: the access enters its last T-state there.
 assign rdy = (st.op == OP_HIT && st.step == 4'd1) ||

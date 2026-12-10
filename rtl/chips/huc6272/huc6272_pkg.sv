@@ -13,6 +13,7 @@ package huc6272_pkg;
 
 	localparam logic [8:0] KX_LAST    = 9'd340;
 	localparam logic [8:0] KX_HSYNC   = 9'd309;
+	localparam logic [8:0] KX_LATCH   = 9'd327;  // BG line registers taken
 	localparam logic [8:0] KX_WIN     = 9'd32;
 	localparam logic [8:0] KX_WIN_END = 9'd288;
 	localparam logic [8:0] KX_SEQ_END = 9'd280;  // microprogram runs kx 0-279
@@ -171,6 +172,7 @@ package huc6272_pkg;
 		logic [15:0] w;
 		logic        last;   // the count reached 0
 		logic        dend;   // reg 0B DMA END
+		logic        spent;  // a DMA ended and DMA mode has not been left since
 		logic  [1:0] hs;     // handshake step
 		logic        hdma;   // ... for a KRAM DMA byte
 		logic  [6:0] ht;     // handshake timer

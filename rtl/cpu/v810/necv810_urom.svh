@@ -556,11 +556,12 @@
 		begin
 			case (addr)
 				// FP exits. FRO, FIV and FZD leave from the class test, FOV from
-				// the tail's pack; each trap holds 8 clocks before its END. The
-				// wait chain pads the zero and cancel exits to their lengths.
+				// the tail's pack; each trap holds 8 clocks before its END, FOV 9
+				// (its test comes a clock later in the tail). The wait chain pads
+				// the zero and cancel exits to their lengths.
 				UA_FRO,
-				UA_FIV,
-				UA_FOV:           urom_fp_fn = uop_fn(O_COUNT, FX_HOLD);
+				UA_FIV:           urom_fp_fn = uop_fn(O_COUNT, FX_HOLD);
+				UA_FOV:           urom_fp_fn = uop_fn(O_COUNT, FX_HOLD + 5'd1);
 				UA_FRO + 9'd1:    urom_fp_fn = uend_fn(FM_NONE, FX_FRO);
 				UA_FIV + 9'd1:    urom_fp_fn = uend_fn(FM_NONE, FX_FIV);
 				UA_FZD:           urom_fp_fn = uend_fn(FM_NONE, FX_FZD);

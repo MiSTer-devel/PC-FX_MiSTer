@@ -3,9 +3,11 @@
 //
 // A write to 0E is taken at once into a one-word buffer and done in the
 // next free slot of its bank; a second write, or 0D, waits (BUSY) until the
-// buffered one and its recovery are done. A read of 0E then starts
-// the KRAM read and waits for the data. Each 0E access steps its address by
-// the signed 10-bit increment, wrapping inside A16:A0 (bank and page stay).
+// buffered one and its recovery are done. A read of 0E starts the KRAM read
+// once no write is buffered (recovery does not hold it) and waits for the
+// data, which reaches the port in the middle of the dot after it is taken.
+// Each 0E access steps its address by the signed 10-bit increment, wrapping
+// inside A16:A0 (bank and page stay).
 
 module king_cpu_kram #(
 	parameter bit SAVESTATE = 1'b1
@@ -15,6 +17,7 @@ module king_cpu_kram #(
 	input  logic        reset,
 	input  logic        ce_osc,
 	input  logic        ce_dck,
+	input  logic  [3:0] ph,          // OSC clocks since DCK
 	input  logic        init,
 
 	input  huc6272_pkg::acc_t acc,
@@ -42,7 +45,7 @@ module king_cpu_kram #(
 import huc6272_pkg::*;
 
 kram_state_t st;
-logic        cap, rd_done, rd_bank;
+logic        cap, rd_xfer, rd_done, rd_bank;
 logic [15:0] rd_q;
 
 function automatic logic [16:0] step(input logic [16:0] a, input logic [9:0] inc);
@@ -59,7 +62,7 @@ assign hold = (pend_wr && sel_e && (st.req_v || init || recovery_busy))
            || (pend_rd && sel_e && !rd_done)
            || ((pend_wr || pend_rd) && sel_d && wbuf);
 
-wire rd_start = pend_rd && sel_e && !st.req_v && !rd_done && !init && !recovery_busy;
+wire rd_start = pend_rd && sel_e && !st.req_v && !rd_xfer && !rd_done && !init;
 wire wr_reg   = acc.wr && !acc.ar;
 wire rd_reg   = acc.rd && !acc.ar;
 
@@ -116,15 +119,20 @@ end
 
 assign ss_so = SAVESTATE ? st[KRAM_BITS-1] : ss_si;
 
-// Read data is taken in the first clk of the dot after the slot.
+// Read data is taken in the first clk of the dot after the slot and reaches
+// the port at that dot's middle.
 always_ff @(posedge clk) begin
 	if (reset) begin
 		cap     <= 1'b0;
+		rd_xfer <= 1'b0;
 		rd_done <= 1'b0;
 	end else if (ce_osc) begin
 		cap <= ce_dck && st.fly && !st.req_we;
 		if (cap) begin
 			rd_q    <= rd_bank ? kb_q : ka_q;
+			rd_xfer <= 1'b1;
+		end else if (rd_xfer && ph == 4'd4) begin
+			rd_xfer <= 1'b0;
 			rd_done <= 1'b1;
 		end else if (rd_reg && acc.r == 7'h0E) begin
 			rd_done <= 1'b0;

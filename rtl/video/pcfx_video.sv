@@ -127,7 +127,9 @@ wire [1:0] sl = fx < 3'd2 ? 2'd0 : fx[1:0] - 2'd1;
 
 always_ff @(posedge CLK_VIDEO) begin
 	VGA_SL      <= interlace ? 2'd0 : sl;
-	VGA_F1      <= !field && interlace;   // O/E = 0 is the upper field
+	// The scaler places a field by F1 on the previous field's last line and
+	// O/E flips after it: O/E 1 there puts the coming even field on top.
+	VGA_F1      <= field && interlace;
 	HDMI_FREEZE <= pause;
 	en216p      <= HDMI_WIDTH == 12'd1920 && HDMI_HEIGHT == 12'd1080 && !forced_scandoubler && fx == 3'd0;
 end

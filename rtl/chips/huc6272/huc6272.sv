@@ -128,7 +128,7 @@ king_timing #(.SAVESTATE(SAVESTATE)) timing (
 acc_t        acc;
 logic  [6:0] ar;
 logic        pend_wr, pend_rd, hold;
-logic [15:0] rd_kram, rd_scsi, rd_adpcm;
+logic [15:0] rd_kram, rd_scsi, rd_adpcm, rd_rb, rd_bg;
 logic  [7:0] bus_st, subcode;
 logic  [4:0] flags;
 logic        busy_bit;
@@ -150,7 +150,7 @@ king_cpuif #(.SAVESTATE(SAVESTATE)) cpuif (
 	.ce_osc,
 	.cs_n, .rd_n, .wr_n, .a2, .a1, .d_i, .d_o, .d_oe, .busy_n,
 	.ar, .pend_wr, .pend_rd, .acc, .hold,
-	.rdata  (rd_kram | rd_scsi | rd_adpcm),
+	.rdata  (rd_kram | rd_scsi | rd_adpcm | rd_rb | rd_bg),
 	.st_hi,
 	.st_bus ({subcode, bus_st}),
 	.ss_shift,
@@ -169,7 +169,7 @@ wire  [15:0] kb_rd = mode4m ? krb_q : {8'hFF, krb_q[7:0]};
 king_cpu_kram #(.SAVESTATE(SAVESTATE)) cpu_kram (
 	.clk,
 	.reset (rst_int),
-	.ce_osc, .ce_dck, .init,
+	.ce_osc, .ce_dck, .ph, .init,
 	.acc, .pend_wr, .pend_rd, .ar, .hold,
 	.rdata (rd_kram),
 	.busy_bit, .pages, .mode4m,
@@ -207,8 +207,9 @@ logic  gnt_bg_a, gnt_bg_b;
 king_bg #(.SAVESTATE(SAVESTATE)) bg (
 	.clk,
 	.reset (rst_int),
-	.ce_osc, .ce_dck, .ph, .kx, .nkx, .raster, .disp_line, .hs_ev,
-	.acc,
+	.ce_osc, .ce_dck, .ph, .kx, .nkx, .raster, .disp_line,
+	.acc, .ar,
+	.rdata (rd_bg),
 	.page (pages[1]),
 	.req_a (bg_a), .req_b (bg_b),
 	.gnt_a (gnt_bg_a), .gnt_b (gnt_bg_b),
@@ -280,6 +281,7 @@ king_rb_xfer #(.SAVESTATE(SAVESTATE)) rb (
 	.reset (rst_int),
 	.ce_osc, .ce_dck, .ph, .hs_ev, .vs_ev, .raster, .acc,
 	.page (pages[3]),
+	.rdata (rd_rb),
 	.req (rb_req),
 	.req_bank (rb_bank),
 	.gnt (gnt_rb_a || gnt_rb_b),

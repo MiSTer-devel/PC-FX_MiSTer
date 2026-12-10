@@ -56,6 +56,9 @@ module cd_scsi_target #(
 	input  logic        p_slow,
 	input  logic [15:0] p_base,
 	output logic        p_next,
+	input  logic        dec_busy,    // decoder busy after storing a sector
+	input  logic        p_stored,    // the next sector is in the drive's buffer
+	input  logic        dec_hdr,     // toggles at each header the decoder reads
 
 	input  logic [79:0] q_now,
 	output logic        q_hold,
@@ -70,6 +73,7 @@ module cd_scsi_target #(
 
 	output logic  [1:0] port0_sel,
 	output logic  [1:0] port1_sel,
+	output logic  [7:0] ra_max,      // read-ahead depth, sectors
 
 	input  logic        ss_shift,
 	input  logic        ss_si,
@@ -146,6 +150,7 @@ localparam logic [15:0] B_CMD    = 16'd2290;    // 135 us
 localparam logic [15:0] B_REPLY  = 16'd3751;    // 221 us
 localparam logic [15:0] B_DIN    = 16'd2;       // 160 ns with the pipeline
 localparam logic [15:0] B_SECGAP = 16'd11278;   // 666 us
+localparam logic [15:0] B_HDR    = 16'd3556;    // 210 us: a header read inside that gap
 // last data byte to status, and status to message, by command (medians)
 localparam logic [15:0] B_E2S    = 16'd11025;   // 651 us, READ TOC and most replies
 localparam logic [15:0] B_E2S_RD = 16'd19542;   // 1.15 ms after buffered sector data
@@ -590,6 +595,11 @@ wire [15:0] e2s = st.rt == R_SECT ? (st.waited ? B_E2S_SK : B_E2S_RD) : op == 8'
 wire [15:0] s2m = st.dbo == 8'h02 ? B_S2M_RS : is_read ? B_S2M_RD : op == 8'h03 ? B_S2M_RS :
                   (op == 8'h43 || op == 8'h15) ? B_S2M_LG : B_S2M;
 wire dly0 = st.dly == 16'd0;
+// a READ's end, held at the top of the range when it would pass it
+wire [19:0] rd_sum  = {1'b0, st.tgt} + (is_read ? {1'b0, st.scnt[18:0]} : 20'd1);
+wire [18:0] rd_last = (is_read && |st.scnt[23:19]) || rd_sum[19] ? 19'h7FFFF : rd_sum[18:0];
+// waiting to offer a sector's first byte
+wire in_gap = st.sgap && st.ph == F_DIN && st.dbv && st.hs == 2'd0 && !dly0;
 
 always_ff @(posedge clk) begin
 	if (reset) begin
@@ -606,7 +616,15 @@ always_ff @(posedge clk) begin
 		st.p_next  <= 1'b0;
 		st.bus_rst <= 1'b0;
 		st.rst_d   <= rst;
-		if (tick && !dly0) st.dly <= st.dly - 16'd1;
+		// While the decoder runs, the drive starts the next sector only once
+		// the decoder work it came in on is done, and a header read landing
+		// in the gap runs inside it.
+		st.hdr_seen <= dec_hdr;
+		if (st.sg_hold && !dec_busy) st.sg_hold <= 1'b0;
+		if (in_gap && st.hdr_seen != dec_hdr)
+			st.dly <= st.dly + B_HDR - {15'd0, tick};
+		else if (tick && !dly0 && !(in_gap && st.sg_hold))
+			st.dly <= st.dly - 16'd1;
 
 		// m2f: minutes and seconds counted onto the frames
 		if (st.cv_busy) begin
@@ -1023,6 +1041,8 @@ always_ff @(posedge clk) begin
 
 			// ---- mechanism ----
 			X_MECH: begin
+				// a READ tells the drive where it ends
+				if (st.mop == MO_READ) st.tgt2 <= rd_last;
 				st.m_go <= 1'b1;
 				st.xs <= X_MWAIT;
 			end
@@ -1345,6 +1365,7 @@ always_ff @(posedge clk) begin
 					st.nbv    <= 1'b0;
 					st.dfirst <= 1'b0;
 					st.dly    <= st.dfirst ? 16'd0 : st.rt != R_SECT ? B_REPLY : st.nb_first && !fast ? B_SECGAP : B_DIN;
+					st.sgap   <= !st.dfirst && st.rt == R_SECT && st.nb_first && !fast;
 				end else if (st.dbv && dly0) begin
 					st.hs <= 2'd1;
 				end else if (!st.dbv && !st.nbv && st.pdone) begin
@@ -1364,6 +1385,9 @@ always_ff @(posedge clk) begin
 			end else if (!ack) begin
 				st.hs  <= 2'd0;
 				st.dbv <= 1'b0;
+				// a sector ends while the decoder is busy and the next one is
+				// stored: the next waits for the decoder (not when it streams)
+				if (st.rt == R_SECT && st.db_last) st.sg_hold <= !fast && dec_busy && p_stored;
 				// ATN: a sector is finished first
 				if (atn && (st.rt != R_SECT || st.db_last)) begin
 					st.ph    <= F_ATN;
@@ -1640,6 +1664,9 @@ assign m_end  = st.tgt2;
 assign m_mode = st.mmode;
 
 assign port0_sel = st.mode.p0e_sel0;
+// Mode page 29: 0 the 256 KiB buffer, 1 the 128 KiB buffer, 2 no read-ahead
+// (only the sector being asked for is read).
+assign ra_max = st.mode.p29 == 8'd0 ? M_RA_256K : st.mode.p29 == 8'd1 ? M_RA_128K : 8'd1;
 assign port1_sel = st.mode.p0e_sel1;
 
 assign ss_so = SAVESTATE ? st[SCSI_BITS-1] : ss_si;

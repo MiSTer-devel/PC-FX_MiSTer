@@ -7,17 +7,18 @@
 //           E000_0000-E7FF_FFFF  backup SRAM, while C80 bit 0
 //           E800_0000-EFFF_FFFF  FX-BMP, while C80 bit 1
 //           F000_0000-FFFF_FFFF  ROM, every 1 MB
-//   I/O     000 K-port, 100-600 HuC chips, 700 ERST, C00 IOC, E00 ITC,
-//           F00 timer (A11:8 only); 0040_0000-007F_FFFF expansion bus
+//   I/O     000 K-port, 100-600 HuC chips, 700 ERST, C00-D00 IOC, E00 ITC,
+//           F00 timer (A21:12 zero); 0040_0000-007F_FFFF expansion bus
 //
 // wait is the clock count minus 2 for kinds timed by the bus counter. Glue
-// register reads take no wait, glue register writes 4.
+// registers take no wait.
 
 module ga_decode
 	import upd65641_pkg::*;
 (
 	input  logic [31:24] a_top,
 	input  logic         a22,
+	input  logic [21:12] a_mid,
 	input  logic [11:8]  a_blk,
 	input  logic  [5:2]  a_reg,
 	input  logic         hi,
@@ -48,13 +49,11 @@ always_comb begin
 		if (a22) begin
 			kind     = K_EXP;
 			wait_cnt = 4'd2;
-		end else begin
+		end else if (a_mid == '0) begin
 			case (a_blk)
-				4'h0, 4'h7, 4'hC, 4'hE, 4'hF: begin
-					kind = K_GLUE;
-					// The glue answers reads of its own registers with no wait.
-					if (rw)
-						wait_cnt = 4'd0;
+				4'h0, 4'h7, 4'hC, 4'hD, 4'hE, 4'hF: begin
+					kind     = K_GLUE;
+					wait_cnt = 4'd0;
 				end
 				4'h1, 4'h2, 4'h3, 4'h4, 4'h5, 4'h6: kind = rw ? K_IOR : K_IOW;
 				default: kind = K_NONE;

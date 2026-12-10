@@ -275,6 +275,8 @@ logic  [7:0] ga_dbg_isr;
 logic  [3:0] ga_dbg_kind;
 /* verilator lint_on UNUSEDSIGNAL */
 
+logic        hsyncb_n;
+
 upd65641 #(
 	.SAVESTATE (SAVESTATE),
 	.DEBUG     (DEBUG)
@@ -285,6 +287,7 @@ upd65641 #(
 	.ce_sck     (ce_sck),
 	.ce_timer   (ce_timer),
 	.ce_kport   (ce_kport),
+	.hsync_n    (hsyncb_n),
 	.a          (a[31:2]),
 	.d_i        (d_ext),
 	.d_o        (ga_d_o),
@@ -486,7 +489,7 @@ logic        va_rcr_idle, vb_rcr_idle;
 logic [15:0] ss_nt_rdata, ss_va_rdata, ss_vb_rdata;
 
 /* verilator lint_off UNUSEDSIGNAL */
-logic        hsyncb_n, hsyncc_n, od_ev;
+logic        hsyncc_n, od_ev;
 logic [10:0] nt_dbg_hc;
 logic  [8:0] nt_dbg_vc;
 /* verilator lint_on UNUSEDSIGNAL */

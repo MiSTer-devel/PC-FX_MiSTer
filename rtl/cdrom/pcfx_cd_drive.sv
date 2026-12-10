@@ -175,6 +175,7 @@ logic  [2:0] m_mode;
 logic  [3:0] m_err;
 logic  [1:0] m_play;
 logic        p_ready, p_eov, p_slow, p_next;
+logic        dec_busy, dec_hdr, p_stored;
 logic [15:0] p_base;
 logic [79:0] q_now;
 logic        q_hold, q_busy;
@@ -182,6 +183,7 @@ logic        f_start, spun, rw_ok;
 logic  [6:0] f_idx;
 logic [15:0] rw_base;
 logic  [1:0] port0_sel, port1_sel;
+logic  [7:0] ra_max;
 logic        bsy, req, cd, io, msg, db_oe;
 logic  [7:0] db_o;
 logic        ss_a, ss_b, ss_c, mech_ss_busy;
@@ -194,24 +196,24 @@ cd_scsi_target #(.SAVESTATE(SAVESTATE)) scsi (
 	.bsy, .req, .cd, .io, .msg, .db_o, .db_oe, .bus_rst,
 	.m_go, .m_op, .m_lba, .m_end, .m_mode, .m_done, .m_err, .m_ready, .m_nodisc, .m_change,
 	.m_play, .m_busy_end, .m_leadout,
-	.p_ready, .p_eov, .p_slow, .p_base, .p_next,
+	.p_ready, .p_eov, .p_slow, .p_base, .p_next, .dec_busy, .dec_hdr, .p_stored,
 	.q_now, .q_hold, .q_busy, .toc_first, .toc_last,
 	.mr_rq(rq[3]), .mr_addr(ra[3]), .mr_ack(gnt[3]), .mr_q(buf_dout),
-	.port0_sel, .port1_sel,
+	.port0_sel, .port1_sel, .ra_max,
 	.ss_shift, .ss_si(ck[CLK_BITS-1]), .ss_so(ss_a)
 );
 
 cd_mech #(.SAVESTATE(SAVESTATE)) mech (
-	.clk, .reset, .ce(ce_sys), .ce_t, .ce_d, .ce_fs,
+	.clk, .reset, .ce(ce_sys), .ce_t, .ce_d, .ce_fs, .fast(speed != 2'd0),
 	.bus_rst,
 	.disc, .toc_busy, .toc_new, .toc_first, .toc_last,
 	.go(m_go), .op(m_op), .lba(m_lba), .lend(m_end), .pmode_i(m_mode),
 	.done(m_done), .err(m_err), .ready(m_ready), .no_disc(m_nodisc), .changed(m_change),
 	.play_st(m_play), .busy_end(m_busy_end), .leadout(m_leadout),
-	.p_ready, .p_eov, .p_slow, .p_base, .p_next,
+	.p_ready, .p_eov, .p_slow, .p_base, .p_next, .dec_busy, .dec_hdr, .p_stored,
 	.q_now, .q_hold, .q_busy,
 	.f_start, .f_idx, .wfck, .spun, .rw_ok, .rw_base,
-	.port0_sel, .port1_sel, .cdda_ce, .cdda_l, .cdda_r,
+	.port0_sel, .port1_sel, .ra_max, .cdda_ce, .cdda_l, .cdda_r,
 	.sm_rq(rq[1]), .sm_addr(ra[1]), .sm_ack(gnt[1]),
 	.tm_rq(rq[2]), .tm_addr(ra[2]), .tm_ack(gnt[2]), .m_q(buf_dout),
 	.blk_lba, .blk_base, .blk_cnt, .blk_rd, .blk_done, .blk_err, .blk_busy, .blk_fault,

@@ -43,6 +43,7 @@ module king_rb_xfer #(
 	output logic        kr_rb_wr_n,
 	output logic        stream_start,  // internal source-reload event
 
+	output logic [15:0] rdata,       // reg 40 reads back REN
 	output logic        rint,
 	output logic  [8:0] mon,
 
@@ -162,6 +163,7 @@ end
 assign stream_start = ce_osc && !reset && !(SAVESTATE && ss_shift) && go;
 assign kr_d       = ph < 4'd4 ? st.cur[7:0] : st.cur[15:8];
 assign kr_rb_wr_n = !(st.bv && (ph == 4'd0 || ph == 4'd1 || ph == 4'd4 || ph == 4'd5));
+assign rdata      = (acc.r == 7'h40 && !acc.hi) ? {15'd0, st.ctl[0]} : 16'd0;
 assign rint       = st.ctl[1];
 assign mon        = st.mon;
 assign ss_busy    = st.bv || st.fly || cap;

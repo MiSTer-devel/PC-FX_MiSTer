@@ -20,8 +20,14 @@ package pcfx_cd_pkg;
 	localparam logic [19:0] M_NODISC  = 20'd532300; // 6.04 s looking for a disc that is not there
 	localparam logic [15:0] M_SEEK0   = 16'd9700;   // 110 ms local overhead
 	localparam logic [18:0] M_SEEK_LOCAL = 19'd12000;
-	localparam logic [7:0]  M_RA_MAX  = 8'd100;     // sectors the read-ahead buffer holds
+	// Sectors read ahead: the drive's 256 KiB buffer, or 128 KiB (mode page 29)
+	localparam logic [7:0]  M_RA_256K = 8'd110;
+	localparam logic [7:0]  M_RA_128K = 8'd55;
 	localparam logic [4:0]  M_THRU    = 5'd16;      // forward gap read through, not sought
+	// Decoder: busy 2.2 ms after storing a sector; reads the next header 54
+	// frames into the sector (both fitted to console sector gaps)
+	localparam logic [7:0]  M_BUSY    = 8'd194;
+	localparam logic [6:0]  M_HDR_FR  = 7'd54;
 
 	// Sense codes as an index; sense_kc gives {key, sub-error}
 	localparam logic [3:0] E_NONE      = 4'd0;
@@ -156,6 +162,9 @@ package pcfx_cd_pkg;
 		logic        m_go;
 		logic        p_next;
 		logic        bus_rst;
+		logic        sgap;      // the byte waiting is a sector's first
+		logic        sg_hold;   // and the decoder was busy when it came
+		logic        hdr_seen;  // last decoder header toggle handled
 	} scsi_t;
 
 	typedef struct packed {
@@ -175,6 +184,12 @@ package pcfx_cd_pkg;
 		logic [3:0]  ft;        // slow ticks within the frame
 		logic [6:0]  fr;        // frame within the sector
 		logic        resume;    // the hit found the head looping
+		logic        stop;      // buffer full: the decoder stopped
+		logic        rs;        // seeking back to restart after a stop
+		logic        whole;     // the READ's whole request was in the buffer
+		logic        hdr_t;     // toggles at each sector header the decoder reads
+		logic [7:0]  busy;      // decoder busy after a stored sector, ce_d ticks
+		logic [18:0] rq_end;    // the READ's end, exclusive
 		logic        op_pend;
 		logic        obusy;
 		logic        done;

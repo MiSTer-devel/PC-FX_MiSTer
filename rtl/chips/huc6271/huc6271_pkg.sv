@@ -98,7 +98,8 @@ package huc6271_pkg;
 	} strip_t;
 
 	typedef struct packed {
-		logic [8:0] hunted;
+		logic [8:0] win;        // bytes read outside a strip, mod 512
+		logic [8:0] spent;      // type and rejected-table bytes
 		logic       exhausted;
 		pstate_t    ps;
 	} parser_t;

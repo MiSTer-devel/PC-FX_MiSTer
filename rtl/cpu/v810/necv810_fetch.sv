@@ -106,6 +106,9 @@ module necv810_fetch (
 	localparam integer DEPTH = 5;
 	// Clocks a CHCW clear waits before its first line.
 	localparam [3:0] CLEAR_SETUP = 4'd15;
+	// Clocks a CHCW restore waits before its first word. The console takes
+	// this much longer per restore; why is unknown.
+	localparam [4:0] RESTORE_SETUP = 5'd16;
 
 	// Decode PC: the next instruction offered to decode.
 	reg  [31:0] dpc_q;
@@ -153,6 +156,7 @@ module necv810_fetch (
 	reg  [23:0] xfer_sa_q;
 	reg  [8:0]  xfer_idx_q;     // words 0-255 are line data, 256-383 tags
 	reg         xfer_active_q;  // a word is on the bus
+	reg  [4:0]  xfer_wait_q;    // clocks left before the next word
 	reg  [31:0] xfer_lo_q;      // restore: first word of the line
 
 	wire [63:0] ic_data_w;
@@ -278,20 +282,27 @@ module necv810_fetch (
 		(rel_jump_q && (rd_addr_q != redirect_pc_i[31:2])));
 	wire        fill_start_w = rd_miss_w && !fill_q && !fill_stop_i && !miss_drop_w;
 
-	// A dump or restore starts once a running fill or clear is done.
+	// A dump or restore starts once a running fill or clear is done. Words
+	// follow each other on the bus; a dump first reads each cache entry (a
+	// line or a tag) for four clocks. 128 x (4+2+2) + 128 x (4+2) = 1792
+	// clocks a dump, 768 a restore (fe_hwtest page 12 on the console).
 	wire        xfer_go_w = xfer_q && !fill_q && !clear_q;
 	wire        xfer_done_w = xfer_active_q && xfer_complete_i;
+	wire [8:0]  xfer_next_w = xfer_idx_q + 9'd1;
+	wire        xfer_next_entry_w = xfer_dump_q && (xfer_next_w[8] || !xfer_next_w[0]);
+	// The word to launch now: the next one when the current word ends here.
+	wire [8:0]  xfer_word_w = xfer_done_w ? xfer_next_w : xfer_idx_q;
 	wire        xfer_line_we_w = xfer_done_w && !xfer_dump_q && !xfer_idx_q[8] && xfer_idx_q[0];
 	wire        xfer_tag_we_w = xfer_done_w && !xfer_dump_q && xfer_idx_q[8];
 	assign xfer_busy_o = xfer_q;
 	assign xfer_bus_o = xfer_go_w;
-	// The RAM takes a new index at phi1, before the next word can launch.
-	assign xfer_req_o = xfer_go_w && !xfer_active_q;
-	assign xfer_addr_o = {xfer_sa_q, 8'd0} + {21'd0, xfer_idx_q, 2'b00};
+	assign xfer_req_o = xfer_go_w && (xfer_done_w ? !xfer_next_entry_w && xfer_idx_q != 9'd383 :
+		!xfer_active_q && xfer_wait_q == 5'd0);
+	assign xfer_addr_o = {xfer_sa_q, 8'd0} + {21'd0, xfer_word_w, 2'b00};
 	assign xfer_write_o = xfer_dump_q;
 	// Lines keep the halves of each word swapped; memory order is word 0, word 1.
-	assign xfer_wdata_o = xfer_idx_q[8] ? ic_tag_w :
-		xfer_idx_q[0] ? {ic_data_w[15:0], ic_data_w[31:16]} : {ic_data_w[47:32], ic_data_w[63:48]};
+	assign xfer_wdata_o = xfer_word_w[8] ? ic_tag_w :
+		xfer_word_w[0] ? {ic_data_w[15:0], ic_data_w[31:16]} : {ic_data_w[47:32], ic_data_w[63:48]};
 
 	// A fill word keeps its line's other word valid only under the same tag.
 	wire        fill_same_w = (ic_tag_w[21:0] == fill_line_q[28:7]);
@@ -457,6 +468,7 @@ module necv810_fetch (
 			xfer_sa_q <= 24'd0;
 			xfer_idx_q <= 9'd0;
 			xfer_active_q <= 1'b0;
+			xfer_wait_q <= 5'd0;
 			xfer_lo_q <= 32'd0;
 		end else begin
 			// Tag clear: a setup wait, then one line every two clocks.
@@ -481,21 +493,28 @@ module necv810_fetch (
 			if (ce_i) begin
 				rd_valid_q <= 1'b0;
 
-				// Dump or restore, one word at a time.
+				// Dump or restore, one word on the bus at a time.
 				if (!xfer_q) begin
 					if (xfer_i) begin
 						xfer_q <= 1'b1;
 						xfer_dump_q <= xfer_dump_i;
 						xfer_sa_q <= xfer_sa_i;
 						xfer_idx_q <= 9'd0;
+						xfer_wait_q <= xfer_dump_i ? 5'd3 : RESTORE_SETUP;
 					end
-				end else if (xfer_done_w) begin
-					xfer_active_q <= 1'b0;
-					if (!xfer_idx_q[8] && !xfer_idx_q[0]) xfer_lo_q <= bus_rdata_i;
-					xfer_idx_q <= xfer_idx_q + 9'd1;
-					if (xfer_idx_q == 9'd383) xfer_q <= 1'b0;
-				end else if (xfer_req_o && xfer_accept_i) begin
-					xfer_active_q <= 1'b1;
+				end else begin
+					if (xfer_wait_q != 5'd0)
+						xfer_wait_q <= xfer_wait_q - 5'd1;
+					if (xfer_done_w) begin
+						if (!xfer_idx_q[8] && !xfer_idx_q[0]) xfer_lo_q <= bus_rdata_i;
+						xfer_idx_q <= xfer_next_w;
+						if (xfer_idx_q == 9'd383) xfer_q <= 1'b0;
+						if (xfer_next_entry_w) xfer_wait_q <= 5'd3;
+					end
+					if (xfer_req_o && xfer_accept_i)
+						xfer_active_q <= 1'b1;
+					else if (xfer_done_w)
+						xfer_active_q <= 1'b0;
 				end
 
 				// Fill engine. A fill always runs to its end.

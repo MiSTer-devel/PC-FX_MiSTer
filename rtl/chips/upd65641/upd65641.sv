@@ -14,9 +14,8 @@
 module upd65641
 	import upd65641_pkg::*;
 #(
-	parameter bit SAVESTATE   = 1'b1,
-	parameter bit DEBUG       = 1'b0,
-	parameter int REFRESH_SCK = 335
+	parameter bit SAVESTATE = 1'b1,
+	parameter bit DEBUG     = 1'b0
 )
 (
 	input  logic        clk,
@@ -25,6 +24,7 @@ module upd65641
 	input  logic        ce_sck,
 	input  logic        ce_timer,
 	input  logic        ce_kport,
+	input  logic        hsync_n,     // from the 6261: one refresh burst a line
 
 	input  logic [31:2] a,
 	input  logic [31:0] d_i,
@@ -135,6 +135,7 @@ end
 ga_decode u_decode (
 	.a_top    (a[31:24]),
 	.a22      (a[22]),
+	.a_mid    (a[21:12]),
 	.a_blk    (a[11:8]),
 	.a_reg    (a[5:2]),
 	.hi       (hi),
@@ -148,12 +149,11 @@ ga_decode u_decode (
 	.wait_cnt (dec_wait)
 );
 
-logic ram_rdy, mmc_busy, io_busy;
+logic ram_rdy, mmc_busy, io_busy, ref_hold, bus_quiet;
 logic ss_mmc, ss_iob, ss_itc, ss_tmc, ss_kp0, ss_kp1;
 
 ga_mmc #(
-	.SAVESTATE   (SAVESTATE),
-	.REFRESH_SCK (REFRESH_SCK)
+	.SAVESTATE (SAVESTATE)
 ) u_mmc (
 	.clk      (clk),
 	.reset    (reset),
@@ -164,6 +164,9 @@ ga_mmc #(
 	.mrq_n    (mrq_n),
 	.rw       (rw),
 	.bcyst_n  (t1_n),
+	.hsync_n  (hsync_n),
+	.bus_quiet (bus_quiet),
+	.ref_hold (ref_hold),
 	.ras_n    (ras_n),
 	.cas_n    (cas_n),
 	.ma       (ma),
@@ -181,6 +184,7 @@ kind_t       kind;
 logic        wlast;
 logic  [5:0] cs_n;
 logic        io_wr_done;
+logic  [1:0] io_wait;
 logic  [2:0] io_chip;
 logic        reg_we;
 logic        reg_re;
@@ -208,6 +212,8 @@ ga_bus #(
 	.dec_ioa    (dec_ioa),
 	.dec_wait   (dec_wait),
 	.ram_rdy    (ram_rdy),
+	.ref_hold   (ref_hold),
+	.bus_quiet  (bus_quiet),
 	.ld_i       (ld_i),
 	.ld_o       (ld_o),
 	.ld_oe      (ld_oe),
@@ -227,6 +233,7 @@ ga_bus #(
 	.io_wr_done (io_wr_done),
 	.io_chip    (io_chip),
 	.io_busy    (io_busy),
+	.io_wait    (io_wait),
 	.reg_we     (reg_we),
 	.reg_re     (reg_re),
 	.reg_hi     (reg_hi),
@@ -264,7 +271,7 @@ ga_rom u_rom (
 wire blk_kp  = a[11:8] == 4'h0;
 // ERST is 700 alone; the rest of the 7xx block is left to board devices.
 wire blk_rst = a[11:8] == 4'h7 && a[7:2] == 6'd0;
-wire blk_ioc = a[11:8] == 4'hC;
+wire blk_ioc = a[11:9] == 3'b110;     // C00-DC0, register by A8:6
 wire blk_itc = a[11:8] == 4'hE;
 wire blk_tmc = a[11:8] == 4'hF;
 
@@ -369,7 +376,7 @@ ga_ioc #(
 	.we_erst    (reg_we && blk_rst),
 	.we_ioc     (reg_we && blk_ioc),
 	.sel_erst   (blk_rst),
-	.sel        (a[7:6]),
+	.sel        (a[8:6]),
 	.wd         (reg_wd[1:0]),
 	.rd         (rd_ioc),
 	.io_wr_done (io_wr_done),
@@ -378,6 +385,7 @@ ga_ioc #(
 	.io_d       (iod_o[3:0]),
 	.erst       (erst),
 	.bkup       (bkup),
+	.io_wait    (io_wait),
 	.ss_shift   (ss_shift),
 	.ss_si      (ss_kp1),
 	.ss_so      (ss_so)
@@ -387,7 +395,7 @@ always_comb begin
 	case (a[11:8])
 		4'h0:       reg_rd = a[7] ? rd_kp1 : rd_kp0;
 		4'h7:       reg_rd = blk_rst ? rd_ioc : 16'd0;
-		4'hC:       reg_rd = rd_ioc;
+		4'hC, 4'hD: reg_rd = rd_ioc;
 		4'hE:       reg_rd = rd_itc;
 		4'hF:       reg_rd = rd_tmc;
 		default:    reg_rd = 16'd0;

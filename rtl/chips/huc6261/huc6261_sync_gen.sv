@@ -71,7 +71,8 @@ always_ff @(posedge clk) begin
 				st.vc <= field_end ? 9'd0 : st.vc + 9'd1;
 				if (field_end) begin
 					st.frm <= frm_next;
-					st.oe  <= frm_next.dcc[1] && !st.oe;
+					// Without interlace a 262-line field reads odd, 263 even.
+					st.oe  <= frm_next.dcc[1] ? !st.oe : frm_next.dcc[0];
 				end
 			end
 

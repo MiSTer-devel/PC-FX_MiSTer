@@ -26,6 +26,7 @@ module cd_mech #(
 	input  logic        ce_t,
 	input  logic        ce_d,       // ce_t, or faster for a fast drive: data frames and seeks
 	input  logic        ce_fs,      // 44.1 kHz
+	input  logic        fast,       // fast drive: a full buffer only pauses
 
 	input  logic        bus_rst,
 
@@ -55,6 +56,9 @@ module cd_mech #(
 	output logic        p_slow,     // the hit found the read-ahead stopped
 	output logic [15:0] p_base,
 	input  logic        p_next,
+	output logic        dec_busy,   // decoder busy after storing a sector
+	output logic        p_stored,   // the host's next sector is in the buffer
+	output logic        dec_hdr,    // toggles at each header the decoder reads
 
 	output logic [79:0] q_now,
 	input  logic        q_hold,     // a sub-channel reply is being built: Q stands still
@@ -69,6 +73,7 @@ module cd_mech #(
 
 	input  logic  [1:0] port0_sel,
 	input  logic  [1:0] port1_sel,
+	input  logic  [7:0] ra_max,
 	output logic        cdda_ce,
 	output logic [15:0] cdda_l,
 	output logic [15:0] cdda_r,
@@ -274,9 +279,15 @@ end
 wire have_p    = ring_cnt != 5'd0 && ring_lba == st.p;
 wire have_head = ring_cnt != 5'd0 && ring_lba == st.head;
 
-assign p_ready = st.mode == D_READ && st.rd_end > st.p && have_p && read_span && !io_failed && !media_failed;
+// While the drive seeks back to restart, a READ starts only if all of it
+// was already stored.
+assign p_ready = st.mode == D_READ && st.rd_end > st.p && have_p && read_span && !io_failed && !media_failed &&
+                 (!st.rs || st.whole);
 assign p_base  = slot_base(ring_rp);
 assign p_slow  = st.resume;
+assign dec_busy = st.busy != 8'd0;
+assign p_stored = st.mode == D_READ && st.rd_end > st.p;
+assign dec_hdr  = st.hdr_t;
 assign rw_ok   = playing && have_head && !io_failed;
 assign rw_base = slot_base(ring_rp);
 // a load into a drive whose ring holds other blocks waits for them
@@ -432,10 +443,26 @@ always_ff @(posedge clk) begin
 	end
 end
 wire        moving = st.mode == D_READ || st.mode == D_HOLD || st.mode == D_PLAY || st.mode == D_GOTO;
-wire        near   = moving && lba >= st.head && gap < {14'd0, M_THRU};
+wire        near   = moving && !st.rs && lba >= st.head && gap < {14'd0, M_THRU};
 // at the head, or at the point a pause loops back to
 wire        at_now = (moving && lba == st.head) || (st.mode == D_HOLD && lba == st.tgt);
-wire        hit    = st.mode == D_READ && lba >= st.p && lba < st.rd_end;
+// The buffer keeps the last sector a READ delivered (p-1 once p has passed
+// tgt, the READ's start), so a READ that starts on it still hits.
+wire        hit    = st.mode == D_READ && lba < st.rd_end &&
+                     (lba >= st.p || (lba + 19'd1 == st.p && st.p != st.tgt));
+wire        space  = st.rd_end < st.p || st.rd_end - st.p < {11'd0, ra_max};
+// a READ of the sector a restart is heading for waits for it
+wire        hit_rs = st.mode == D_READ && st.rs && lba == st.rd_end;
+// A stopped decoder restarts, with a seek back to the first sector not yet
+// stored, once two slots are free and the READ has its data, or once the
+// buffer has run dry. The seek is the local one plus half a turn.
+wire        free2  = st.rd_end < st.p || st.rd_end - st.p < {11'd0, ra_max} - 19'd1;
+wire        restart = es == E_IDLE && !st.op_pend && !toc_event && !bus_rst &&
+                      st.mode == D_READ && st.stop && !st.rs &&
+                      ((free2 && st.p >= st.rq_end) || st.p == st.rd_end);
+wire  [4:0] half_t = turn(st.rd_end[18:15]);
+wire [19:0] rs_t   = {4'd0, M_SEEK0} + {7'd0, half_t, 8'd0} + {10'd0, half_t, 5'd0} +
+                     {13'd0, half_t, 2'd0} + {14'd0, half_t, 1'b0};
 wire        srch_pause = op == MO_SEARCH && !pmode_i[0];
 
 always_ff @(posedge clk) begin
@@ -536,6 +563,13 @@ always_ff @(posedge clk) begin
 				st.ft <= st.ft + 4'd1;
 			end
 
+			// ---- decoder: busy after a stored sector, headers while it runs ----
+			if (ce_d && st.busy != 8'd0) st.busy <= st.busy - 8'd1;
+			if (frame_end && st.fr == M_HDR_FR && st.mode == D_READ && !st.stop && !st.rs)
+				st.hdr_t <= !st.hdr_t;
+			if (ce_d && st.mode == D_READ && st.rs && st.timer != 20'd0)
+				st.timer <= st.timer - 20'd1;
+
 			if (sec_end) begin
 				st.q_pend <= 1'b1;
 				case (st.mode)
@@ -551,12 +585,20 @@ always_ff @(posedge clk) begin
 					end
 				end
 				D_READ: begin
-					if (st.head != st.rd_end) begin
+					if (st.rs) begin
+						if (st.timer == 20'd0) begin
+							st.head <= st.rd_end;
+							st.rs   <= 1'b0;
+						end
+					end else if (st.head != st.rd_end) begin
 						st.head <= st.head + 19'd1;
-					end else if (st.rd_end < st.p || st.rd_end - st.p < {11'd0, M_RA_MAX}) begin
+					end else if (!st.stop && space) begin
 						st.head   <= st.head + 19'd1;
 						st.rd_end <= st.rd_end + 19'd1;
+						st.busy   <= M_BUSY;
 					end else begin
+						// full: the decoder stops until a restart
+						st.stop <= !fast;
 						st.head <= st.head - {14'd0, turn(st.head[18:15])};
 					end
 				end
@@ -584,6 +626,17 @@ always_ff @(posedge clk) begin
 				end
 				default: ;
 				endcase
+			end
+
+			// after the sector step, so a restart in the same clk is kept
+			if (restart) begin
+				st.stop  <= 1'b0;
+				st.rs    <= 1'b1;
+				st.timer <= rs_t;
+			end
+			if (st.mode != D_READ) begin
+				st.stop <= 1'b0;
+				st.rs   <= 1'b0;
 			end
 
 			// a seek lands on a sector boundary, where the next block starts
@@ -809,7 +862,8 @@ always_ff @(posedge clk) begin
 			end
 		end
 
-		E_OP: if (!scan_op || gap <= M_SEEK_LOCAL || seek_valid) begin
+		// not in a sector step's clk, whose head and rd_end moves would mix
+		E_OP: if ((!scan_op || gap <= M_SEEK_LOCAL || seek_valid) && !sec_end) begin
 			es       <= E_IDLE;
 			st.err   <= E_NONE;
 			st.obusy <= 1'b0;
@@ -843,6 +897,12 @@ always_ff @(posedge clk) begin
 					st.p      <= lba;
 					st.tgt    <= lba;
 					st.resume <= 1'b0;
+					st.rq_end <= op == MO_READ ? lend : lba;
+					st.whole  <= 1'b0;
+					if (!(op == MO_READ && (hit || hit_rs))) begin
+						st.stop <= 1'b0;
+						st.rs   <= 1'b0;
+					end
 					if (op == MO_READ) begin
 						st.rd_limit <= n_ok ? {12'd0, n_start[6:0]} : lo_f;
 						st.rd_valid <= !n_ok;
@@ -850,8 +910,9 @@ always_ff @(posedge clk) begin
 						cv_s <= n_start[12:7];
 						es <= n_ok ? E_BOUND : E_IDLE;
 					end
-					if (op == MO_READ && hit) begin
-						st.resume <= st.head != st.rd_end;
+					if (op == MO_READ && (hit || hit_rs)) begin
+						st.resume <= st.stop && st.head != st.rd_end;
+						st.whole  <= lend <= st.rd_end;
 					end else if (op == MO_READ && near) begin
 						st.rd_end <= st.head;
 						st.mode   <= D_READ;

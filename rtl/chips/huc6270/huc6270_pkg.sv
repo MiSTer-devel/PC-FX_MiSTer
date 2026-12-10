@@ -46,7 +46,6 @@ package huc6270_pkg;
 		logic        rd_pend2;
 		logic        rd_exec;
 		logic        wr_pend;
-		logic        wr_pend2;
 		logic        wr_exec;
 		logic [15:0] cpu_addr;
 		logic [15:0] cpu_data;

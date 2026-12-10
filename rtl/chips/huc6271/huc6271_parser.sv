@@ -6,7 +6,13 @@
 // Anything else is skipped while hunting for FF. The length counts data
 // and alignment padding after the header, stuffing included; when it runs
 // out the request to KING is dropped until the judgment re-arms the parser.
-// In the data a byte after FF is stuffing and is dropped.
+// In the data FF 00 is stuffing and the 00 is dropped. FF then a strip kind
+// is a new header: it cuts the strip short and the decoders start over.
+//
+// Every 512th byte read outside a strip restarts the hunt, dropping a header
+// it would have completed (FF F0 00 32 on bytes 508-511 is lost, on 504 or
+// 512 it is taken). The search gives up after 512 type and rejected-table
+// bytes; plain bytes between headers cost nothing.
 
 module huc6271_parser #(
 	parameter bit SAVESTATE = 1'b1
@@ -23,6 +29,7 @@ module huc6271_parser #(
 	input  logic  [7:0] rx_d,
 
 	output logic        hdr,        // one clk: a strip starts
+	output logic        cut,        // one clk: a header inside strip data
 	output logic  [7:0] kind,
 	output logic        push,
 	output logic  [7:0] push_d,
@@ -42,29 +49,31 @@ logic        stuff;
 
 wire valid_kind = rx_d == 8'hFF || rx_d == 8'hF8 || rx_d[7:2] == 6'b111100;
 wire [15:0] len = {len_hi, rx_d};
-wire charge = (ps == P_HUNT && rx_d != 8'hFF) || ps == P_TYPE || ps == P_SKIP;
-wire last_charge = p.hunted == 9'd511;
+wire charge = ps == P_TYPE || ps == P_SKIP;
+wire last_charge = p.spent == 9'd511;
+wire searching = ps == P_HUNT || ps == P_TYPE || ps == P_LENH || ps == P_LENL || ps == P_SKIP;
 
 always_ff @(posedge clk) begin
 	if (reset) begin
 		p    <= '0;
 		hdr  <= 1'b0;
+		cut  <= 1'b0;
 		push <= 1'b0;
 	end else if (SAVESTATE && ss_shift) begin
 		p <= parser_t'({p[PARSER_BITS-2:0], ss_si});
 	end else if (ce) begin
 		hdr  <= 1'b0;
+		cut  <= 1'b0;
 		push <= 1'b0;
 		if (!run || (init && ps != P_BAD) ||
 			(stream_start && ps != P_DATA && ps != P_DONE)) begin
 			p <= '0;
 		end else if (rx_v) begin
-			// SEARCH charges scans, type bytes and rejected table bytes.
 			if (charge && !p.exhausted) begin
 				if (last_charge)
 					p.exhausted <= 1'b1;
 				else
-					p.hunted <= p.hunted + 9'd1;
+					p.spent <= p.spent + 9'd1;
 			end
 			case (ps)
 				P_HUNT: begin
@@ -99,15 +108,28 @@ always_ff @(posedge clk) begin
 						p.ps <= p.exhausted || last_charge ? P_BAD : P_HUNT;
 				end
 				P_DATA: begin
-					cnt    <= cnt - 16'd1;
-					stuff  <= !stuff && rx_d == 8'hFF;
-					push   <= !stuff;
-					push_d <= rx_d;
-					if (cnt == 16'd1)
-						p.ps <= P_DONE;
+					if (stuff && valid_kind) begin
+						kind <= rx_d;
+						cut  <= 1'b1;
+						p.ps <= P_LENH;
+					end else begin
+						cnt    <= cnt - 16'd1;
+						stuff  <= !stuff && rx_d == 8'hFF;
+						push   <= !stuff;
+						push_d <= rx_d;
+						if (cnt == 16'd1)
+							p.ps <= P_DONE;
+					end
 				end
 				default: ;
 			endcase
+			if (searching) begin
+				p.win <= p.win + 9'd1;
+				if (p.win == 9'd511) begin
+					p.ps <= P_HUNT;
+					hdr  <= 1'b0;
+				end
+			end
 		end
 	end
 end
